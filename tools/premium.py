@@ -6,15 +6,16 @@ square corners. Every piece is drawn twice, for GitHub's light and dark themes.
     python3 tools/premium.py
 """
 import base64, html, io, math, os, random
+from typing import Callable, Optional, Sequence, TypedDict, Union
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONTS = os.path.join(ROOT, "tools", "fonts")
-OUT = os.path.join(ROOT, "assets")
+ROOT: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FONTS: str = os.path.join(ROOT, "tools", "fonts")
+OUT: str = os.path.join(ROOT, "assets")
 
-THEMES = {
+THEMES: dict[str, dict[str, Union[str, float]]] = {
     "dark": dict(bg="#07080b", card="#0a0b0f", line="#1d2029", fg="#f4f4f3", grey="#8b8b93", dim="#4b4d55",
                  tex="#ffffff", tex_op=.07, acc="#5b6cff", acc2="#a5b4fc", warn="#f59e0b", bad="#ef4444",
                  pupil="#0b0b0f", white="#eef1ff", chip="#12141b"),
@@ -23,18 +24,27 @@ THEMES = {
                   pupil="#0b0b0a", white="#a9b3ff", chip="#f1f1ee"),
 }
 
-FACES = {
+FACES: dict[str, tuple[str, int]] = {
     "geist": ("Geist-Regular.ttf", 400), "geist5": ("Geist-Medium.ttf", 500),
     "mono": ("GeistMono-Regular.ttf", 400), "deva": ("NotoSansDevanagari-Medium.ttf", 500),
 }
-_metrics = {}
+_metrics: dict[str, tuple[dict[int, str], dict[str, tuple[int, int]], int]] = {}
+
+Pair = tuple[float, Union[str, float]]   # (time in s, value) for one keyframe
 
 
-def esc(s):
+class Word(TypedDict):
+    x: float
+    w: float
+    base: float
+    col: str
+
+
+def esc(s: str) -> str:
     return html.escape(s, quote=True)
 
 
-def width(text, face, size, track=0.0):
+def width(text: str, face: str, size: float, track: float = 0.0) -> float:
     """Advance width of `text` in px, from the font's own metrics."""
     if face not in _metrics:
         f = TTFont(os.path.join(FONTS, FACES[face][0]))
@@ -45,29 +55,34 @@ def width(text, face, size, track=0.0):
 
 
 class Art:
-    def __init__(self, theme, w, h, title):
-        self.t, self.w, self.h, self.title = THEMES[theme], w, h, title
-        self.parts, self.defs, self.used, self.n = [], [], {}, 0
+    def __init__(self, theme: str, w: int, h: int, title: str) -> None:
+        self.t: dict[str, Union[str, float]] = THEMES[theme]
+        self.w, self.h, self.title = w, h, title
+        self.parts: list[str] = []
+        self.defs: list[str] = []
+        self.used: dict[str, set[str]] = {}
+        self.n = 0
 
-    def id(self, p="i"):
+    def id(self, p: str = "i") -> str:
         self.n += 1
         return f"{p}{self.n}"
 
-    def use(self, face, s):
+    def use(self, face: str, s: str) -> None:
         self.used.setdefault(face, set()).update(s)
 
-    def add(self, s):
+    def add(self, s: str) -> None:
         self.parts.append(s)
 
-    def text(self, x, y, s, face="geist", size=16, fill="fg", track=0.0, anchor="start", extra=""):
+    def text(self, x: float, y: float, s: str, face: str = "geist", size: float = 16, fill: Union[str, float] = "fg",
+             track: float = 0.0, anchor: str = "start", extra: str = "") -> str:
         self.use(face, s)
         fam = "deva" if face == "deva" else ("mono" if face == "mono" else "geist")
         wt = ' font-weight="500"' if face == "geist5" else ""
         ls = f' letter-spacing="{track * size:.2f}"' if track else ""
         return (f'<text x="{x:.1f}" y="{y:.1f}" font-family="{fam}" font-size="{size}"{wt}{ls} '
-                f'text-anchor="{anchor}" fill="{self.t.get(fill, fill)}"{extra}>{esc(s)}</text>')
+                f'text-anchor="{anchor}" fill="{self.t.get(str(fill), fill)}"{extra}>{esc(s)}</text>')
 
-    def rise(self, inner, at, dy=12):
+    def rise(self, inner: str, at: float, dy: float = 12) -> str:
         """Fade and lift into place, once. Visible by default, so viewers that do
         not run SVG animation still see the final frame."""
         d = at + .9
@@ -78,7 +93,7 @@ class Art:
                 f'<animateTransform attributeName="transform" type="translate" values="0 {dy};0 {dy};0 0" keyTimes="{k}" '
                 f'dur="{d:.2f}s" fill="freeze" calcMode="spline" keySplines="{spl}"/>{inner}</g>')
 
-    def faces_css(self):
+    def faces_css(self) -> str:
         css = []
         for face, chars in self.used.items():
             fname, wt = FACES[face]
@@ -96,7 +111,7 @@ class Art:
                        f"src:url(data:font/woff;base64,{base64.b64encode(b.getvalue()).decode()}) format('woff')}}")
         return "".join(css)
 
-    def save(self, name):
+    def save(self, name: str) -> str:
         t = self.t
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w} {self.h}" width="{self.w}" height="{self.h}">'
                f'<title>{esc(self.title)}</title><style>{self.faces_css()}'
@@ -110,7 +125,8 @@ class Art:
         return path
 
 
-def ascii_field(a, x0, y0, x1, y1, seed, mask_id=None, twinkles=70):
+def ascii_field(a: Art, x0: float, y0: float, x1: float, y1: float, seed: int, mask_id: Optional[str] = None,
+                twinkles: int = 70) -> str:
     rnd = random.Random(seed)
     t = a.t
     cw, lh, size = 9.0, 16, 12
@@ -133,14 +149,14 @@ def ascii_field(a, x0, y0, x1, y1, seed, mask_id=None, twinkles=70):
     return f'<g{m}>{"".join(rows)}{"".join(tw)}</g>'
 
 
-def ascii_nazar(a, cx, cy, rows=21, inner_anim=""):
+def ascii_nazar(a: Art, cx: float, cy: float, rows: int = 21, inner_anim: str = "") -> str:
     """The evil eye drawn in mono characters, rings breathing outward."""
     t = a.t
     cw, lh, size = 8.4, 15, 14
     cols = round(rows * lh / cw)
     R = rows / 2 * lh
-    rings = {k: [] for k in range(5)}
-    spec = [(.2, "#", t["pupil"]), (.38, "o", "#6cc3e8"), (.58, "@", t["white"]), (.93, "#", t["acc"]), (1.0, "*", t["acc2"])]
+    rings: dict[int, list[tuple[int, str]]] = {k: [] for k in range(5)}
+    spec: list[tuple[float, str, Union[str, float]]] = [(.2, "#", t["pupil"]), (.38, "o", "#6cc3e8"), (.58, "@", t["white"]), (.93, "#", t["acc"]), (1.0, "*", t["acc2"])]
     for r in range(rows):
         line = {k: [" "] * cols for k in rings}
         for c in range(cols):
@@ -155,7 +171,8 @@ def ascii_nazar(a, cx, cy, rows=21, inner_anim=""):
             s = "".join(line[k])
             if s.strip():
                 rings[k].append((r, s))
-    out, inner = [], []
+    out: list[str] = []
+    inner: list[str] = []
     x0, y0 = cx - cols * cw / 2, cy - rows * lh / 2
     for k, (lim, ch, color) in enumerate(spec):
         rows_svg = "".join(a.text(x0, y0 + 11 + r * lh, s, "mono", size, color) for r, s in rings[k])
@@ -167,7 +184,7 @@ def ascii_nazar(a, cx, cy, rows=21, inner_anim=""):
 
 # ---------------------------------------------------------------------------
 
-def hero(theme):
+def hero(theme: str) -> str:
     """A bead leaves the big eye and hops word to word like a karaoke ball. Each
     word it lands on does its own thing (hey waves, arjan ripples, build drops
     back in letter by letter, break cracks, things glitches), then the bead flies
@@ -185,19 +202,20 @@ def hero(theme):
     # ---- layout ----------------------------------------------------------
     x0, size, tr = 72, 70, -.045
     lines = [("hey, i'm arjan.", 246, "fg"), ("i build and break things.", 320, "dim")]
-    words = {}
+    words: dict[str, Word] = {}
     for text, base, col in lines:
         k = 0
         for w in text.split(" "):
             start = x0 + (width(text[:k], "geist", size, tr) + tr * size if k else 0)
-            words[w] = dict(x=start, w=width(w, "geist", size, tr), base=base, col=col)
+            words[w] = Word(x=start, w=width(w, "geist", size, tr), base=base, col=col)
             k += len(w) + 1
     eye_cx, eye_cy = 1000, 262
 
     # ---- timeline --------------------------------------------------------
     stops = [("hey,", 1.35), ("i'm", .22), ("arjan.", 1.4), ("i", .22), ("build", 1.5), ("and", .22), ("break", 1.45), ("things.", .4)]
     t_spawn = .45
-    times, tcur = {}, t_spawn + .8           # first hop is the long one out of the eye
+    times: dict[str, float] = {}
+    tcur = t_spawn + .8           # first hop is the long one out of the eye
     for i, (w, hold) in enumerate(stops):
         if i:
             tcur += .42
@@ -207,12 +225,12 @@ def hero(theme):
     t_home = tcur + .7
     T = round(t_home + 1.6, 2)
 
-    def kt(*pairs):
+    def kt(*pairs: Pair) -> tuple[str, str]:
         ks = ";".join(f"{min(max(tm / T, 0), 1):.4f}" for tm, _ in pairs)
         vs = ";".join(str(v) for _, v in pairs)
         return ks, vs
 
-    def anim(attr, pairs, kind=None, discrete=False):
+    def anim(attr: str, pairs: Sequence[Pair], kind: Optional[str] = None, discrete: bool = False) -> str:
         ks, vs = kt(*pairs)
         cm = ' calcMode="discrete"' if discrete else ""
         if kind:
@@ -220,36 +238,36 @@ def hero(theme):
                     f'dur="{T}s" repeatCount="indefinite" additive="sum"/>')
         return f'<animate attributeName="{attr}" values="{vs}" keyTimes="{ks}"{cm} dur="{T}s" repeatCount="indefinite"/>'
 
-    def lit(d, tl):
+    def lit(d: Word, tl: float) -> str:
         """Fill: top line flashes blue; the grey line lights up and stays lit."""
         if d["col"] == "dim":
             return anim("fill", [(0, t["dim"]), (tl, t["dim"]), (tl + .12, t["fg"]), (T - .7, t["fg"]), (T - .25, t["dim"]), (T, t["dim"])])
         return ""                     # top line stays put
 
-    def txt(s, x, fill_anim, col=None, extra=""):
+    def txt(s: str, x: float, fill_anim: str, col: Union[str, float, None] = None, extra: str = "") -> str:
         el = a.text(x, 0, s, "geist", size, col or t["dim"], tr, extra=extra)
         return el.replace("</text>", fill_anim + "</text>") if fill_anim else el
 
-    def letters(w):
+    def letters(w: str) -> list[tuple[str, float]]:
         out, k = [], 0
         for i, ch in enumerate(w):
             off = width(w[:i], "geist", size, tr) + (tr * size if i else 0)
             out.append((ch, off))
         return out
 
-    def place(d, inner):
+    def place(d: Word, inner: str) -> str:
         return f'<g transform="translate({d["x"] + d["w"] / 2:.1f} {d["base"]})">{inner}</g>'
 
     # ---- effects ----------------------------------------------------------
-    def fx_squash(w, d, tl):
+    def fx_squash(w: str, d: Word, tl: float) -> str:
         sq = anim("", [(0, "1 1"), (tl, "1 1"), (tl + .07, "1.05 .86"), (tl + .2, ".98 1.04"), (tl + .32, "1 1"), (T, "1 1")], "scale")
         return place(d, f'<g>{sq}{txt(w, -d["w"] / 2, lit(d, tl), t[d["col"]])}</g>')
 
-    def fx_wave(w, d, tl):
+    def fx_wave(w: str, d: Word, tl: float) -> str:
         rot = anim("", [(0, "0 0 0"), (tl, "0 0 0"), (tl + .1, "-9 0 0"), (tl + .22, "7 0 0"), (tl + .34, "-5 0 0"), (tl + .46, "3 0 0"), (tl + .56, "0 0 0"), (T, "0 0 0")], "rotate")
         return place(d, f'<g>{rot}{txt(w, -d["w"] / 2, lit(d, tl), t[d["col"]])}</g>')
 
-    def fx_decode(w, d, tl):
+    def fx_decode(w: str, d: Word, tl: float) -> str:
         """arjan. scrambles like a cipher, resolves into आर्जन, scrambles, settles back."""
         rnd = random.Random(21)
         glyphs = "#%&@$*+=/\\<>{}[]01xX?!"
@@ -275,7 +293,7 @@ def hero(theme):
             out.append(f'<g opacity="0">{op}{el}</g>')
         return place(d, "".join(out))
 
-    def fx_build(w, d, tl):
+    def fx_build(w: str, d: Word, tl: float) -> str:
         """bits pour out of "build" into a progress bar that fills, then: shipped."""
         rnd = random.Random(8)
         L = d["x"]
@@ -309,10 +327,10 @@ def hero(theme):
                    f'<g opacity="0">{lab2}{a.text(L + bar_w + 14, bar_y + 8, "shipped.", "mono", 13, "acc")}</g></g>')
         return "".join(out)
 
-    def fx_none(w, d, tl):
+    def fx_none(w: str, d: Word, tl: float) -> str:
         return place(d, txt(w, -d["w"] / 2, lit(d, tl), t[d["col"]]))
 
-    def fx_hey(w, d, tl):
+    def fx_hey(w: str, d: Word, tl: float) -> str:
         """hey, says hello: the letters hop one after another while a hand pops up
         above the word, waves three times from the wrist, and tucks away."""
         out = []
@@ -332,7 +350,7 @@ def hero(theme):
         ink, fillg = "#141c6b", f"url(#{hid}g)"
         ease = ".42 0 .58 1"
 
-        def sanim(pairs, kind):
+        def sanim(pairs: Sequence[Pair], kind: str) -> str:
             ks, vs = kt(*pairs)
             n = len(pairs) - 1
             return (f'<animateTransform attributeName="transform" type="{kind}" values="{vs}" keyTimes="{ks}" '
@@ -342,7 +360,7 @@ def hero(theme):
         swing = [0, -26, 20, -24, 18, -12, 5, 0]       # degrees, wrist
         beats = [w0 + k * .16 for k in range(len(swing))]
 
-        def finger(bx, by, length, wd, ang, delay, spread):
+        def finger(bx: float, by: float, length: float, wd: float, ang: float, delay: float, spread: float) -> str:
             r = wd / 2
             body = (f'<path d="M{-r} 4 V{-length + r} A{r} {r} 0 0 1 {r} {-length + r} V4 Z" fill="{fillg}" '
                     f'stroke="{ink}" stroke-width="1.6" stroke-linejoin="round"/>')
@@ -352,7 +370,7 @@ def hero(theme):
                     f'q{r * .55:.1f} 0 {r * .55:.1f} {r * 1.05:.1f} z" fill="#dfe4ff" fill-opacity=".55"/>')
             shine = f'<rect x="{-r * .6:.1f}" y="{-length + r * 2.2:.1f}" width="{r * .35:.1f}" height="{length * .45:.1f}" rx="{r * .17:.1f}" fill="#fff" fill-opacity=".25"/>'
             # follow-through: each finger lags the wrist and bends the other way a little
-            flex = [(0, f"0 0 0"), (tl + .1, "0 0 0"), (tl + .3, f"{spread} 0 0")]
+            flex: list[Pair] = [(0, f"0 0 0"), (tl + .1, "0 0 0"), (tl + .3, f"{spread} 0 0")]
             for k, sw in enumerate(swing[1:], 1):
                 flex.append((beats[k] + delay, f"{-sw * .22 + spread * (1 - k / len(swing)):.1f} 0 0"))
             flex += [(beats[-1] + delay + .15, "0 0 0"), (T, "0 0 0")]
@@ -397,7 +415,7 @@ def hero(theme):
                    f'<g>{sanim(bob, "translate")}<g>{sanim(wrist, "rotate")}{hand}</g></g></g></g></g></g>')
         return place(d, "".join(out))
 
-    def fx_nepali(w, d, tl):
+    def fx_nepali(w: str, d: Word, tl: float) -> str:
         """arjan. becomes आर्जन while the bead sits on it."""
         on, off = tl + .2, tl + 1.15
         out_ = anim("opacity", [(0, 1), (tl + .05, 1), (on, 0), (off, 0), (off + .15, 1), (T, 1)])
@@ -408,7 +426,7 @@ def hero(theme):
 
         return name
 
-    def fx_blueprint(w, d, tl):
+    def fx_blueprint(w: str, d: Word, tl: float) -> str:
         """build traces its own outline like a blueprint, then fills in solid."""
         x = -d["w"] / 2
         solid_op = anim("opacity", [(0, 1), (tl, 1), (tl + .06, 0), (tl + .85, 0), (tl + 1.15, 1), (T, 1)])
@@ -425,7 +443,7 @@ def hero(theme):
                   f'<line x1="{x - 8:.0f}" y1="-51" x2="{x + d["w"] + 8:.0f}" y2="-51" stroke="{t["acc"]}" stroke-opacity=".25" stroke-dasharray="3 4"/>')
         return place(d, solid + f'<g opacity="0">{line_op}{guides}{outline}</g>')
 
-    def fx_break(w, d, tl):
+    def fx_break(w: str, d: Word, tl: float) -> str:
         tl += .1
         left, right = "bre", "ak"
         wl = width(left, "geist", size, tr) + tr * size
@@ -450,7 +468,7 @@ def hero(theme):
                        f'calcMode="linear" dur="{T}s" repeatCount="indefinite"/></text>')
         return "".join(out)
 
-    def fx_glitch(w, d, tl):
+    def fx_glitch(w: str, d: Word, tl: float) -> str:
         jit = [(0, "0 0"), (tl, "0 0")]
         rnd = random.Random(5)
         k = tl
@@ -472,17 +490,17 @@ def hero(theme):
                                    f'{a.text(-d["w"] / 2, 0, w, "geist", size, col, tr)}</g>'))
         return "".join(ghosts) + main
 
-    def fx_pass(w, d, tl):
+    def fx_pass(w: str, d: Word, tl: float) -> str:
         return place(d, txt(w, -d["w"] / 2, lit(d, tl), t[d["col"]]))
 
-    effects = {"hey,": fx_hey, "i'm": fx_none, "arjan.": fx_nepali, "i": fx_none,
+    effects: dict[str, Callable[[str, Word, float], str]] = {"hey,": fx_hey, "i'm": fx_none, "arjan.": fx_nepali, "i": fx_none,
                "build": fx_blueprint, "and": fx_none, "break": fx_break, "things.": fx_none}
 
     for w, d in words.items():
         a.add(effects[w](w, d, times[w]))
 
     # ---- the big eye: spits the bead out, watches it, swallows it -----------
-    look = [(t_spawn + .3, "0 0")]
+    look: list[Pair] = [(t_spawn + .3, "0 0")]
     for w, _ in stops:
         d = words[w]
         dx = max(-11, min(11, (d["x"] + d["w"] / 2 - eye_cx) / 60))
@@ -490,7 +508,7 @@ def hero(theme):
         look.append((times[w] - .2, f"{dx:.1f} {dy:.1f}"))
     look += [(t_home - .1, "0 0"), (T, "0 0")]
     inner = anim("", [(0, "0 0")] + look, "translate")
-    bp = [(0, "1 1")]
+    bp: list[Pair] = [(0, "1 1")]
     for b in (t_spawn - .12, t_home):
         bp += [(b - .01, "1 1"), (b + .07, "1 .06"), (b + .2, "1 1")]
     bp += [(T, "1 1")]
@@ -501,12 +519,14 @@ def hero(theme):
 
     # ---- the bead ------------------------------------------------------------
     pts = [(eye_cx, eye_cy)] + [(words[w]["x"] + words[w]["w"] / 2, words[w]["base"] - 62) for w, _ in stops] + [(eye_cx, eye_cy)]
-    segs, lens = [], []
+    segs: list[str] = []
+    lens: list[float] = []
     for (ax, ay), (bx, by) in zip(pts, pts[1:]):
         far = abs(bx - ax) > 400
         lift = 150 if far else (55 if abs(by - ay) < 20 else 40)
         qx, qy = (ax + bx) / 2, min(ay, by) - lift
         segs.append(f"Q{qx:.0f} {qy:.0f} {bx:.0f} {by:.0f}")
+        L: float
         L, px, py = 0, ax, ay
         for k in range(1, 41):
             u = k / 40
@@ -519,7 +539,8 @@ def hero(theme):
     path = f"M{pts[0][0]:.0f} {pts[0][1]:.0f} " + " ".join(segs)
     leave = [t_spawn] + [depart[w] for w, _ in stops]
     land = [times[w] for w, _ in stops] + [t_home]
-    ktm, kp, acc = ["0"], ["0"], 0
+    ktm, kp = ["0"], ["0"]
+    acc: float = 0
     for i, L in enumerate(lens):
         ktm.append(f"{leave[i] / T:.4f}"); kp.append(f"{acc / total:.4f}")
         acc += L
@@ -535,7 +556,7 @@ def hero(theme):
     return a.save(f"hero-{theme}.svg")
 
 
-def card(theme, name, fig, title, sub, meta, visual):
+def card(theme: str, name: str, fig: str, title: str, sub: str, meta: str, visual: Callable[[Art], None]) -> str:
     a = Art(theme, 600, 340, title)
     x = 36
     a.add(a.text(x, 52, fig, "mono", 11.5, "grey", .14))
@@ -546,7 +567,7 @@ def card(theme, name, fig, title, sub, meta, visual):
     return a.save(f"card-{name}-{theme}.svg")
 
 
-def v_heedeo(a):
+def v_heedeo(a: Art) -> None:
     """Visitors stream in, heedeo decides, three lanes out."""
     t = a.t
     rnd = random.Random(3)
@@ -577,7 +598,7 @@ def v_heedeo(a):
     a.add("".join(dots))
 
 
-def v_voice(a):
+def v_voice(a: Art) -> None:
     t = a.t
     n, x0, x1, ym = 54, 36, 564, 214
     w = (x1 - x0) / n
@@ -594,12 +615,12 @@ def v_voice(a):
     a.add(a.text(564, 268, "TEXT → VOICE → TEXT", "mono", 11, "grey", .1, anchor="end"))
 
 
-def v_papers(a):
+def v_papers(a: Art) -> None:
     t = a.t
     pieces = ["न", "म", "स्", "ते"]
     y, h = 196, 40
 
-    def chips(labels, x0, wchip, gap):
+    def chips(labels: list[str], x0: float, wchip: float, gap: float) -> str:
         out = []
         for i, s in enumerate(labels):
             x = x0 + i * (wchip + gap)
@@ -619,10 +640,11 @@ def v_papers(a):
     a.add(a.text(36, 268, "up to 5.8x more tokens for nepali, fixed to 1.01x", "geist", 15, "grey"))
 
 
-def v_security(a):
+def v_security(a: Art) -> None:
     t = a.t
     names = ["google", "ea", "stanford", "shopify", "mit", "nba", "msi", "jetstar"]
-    chips, x = [], 0
+    chips: list[str] = []
+    x: float = 0
     for nm in names:
         s = f"+ {nm}"
         wch = width(s, "mono", 12) + 24
@@ -643,7 +665,7 @@ def v_security(a):
     a.add(a.text(36 + width("cve-2025-51588", "mono", 13) + 12, 262, "assigned at 14", "geist", 15, "grey"))
 
 
-CARDS = [
+CARDS: list[tuple[str, str, str, str, str, Callable[[Art], None]]] = [
     ("heedeo", "FIG. 002 / COMPANY", "heedeo", "the trust layer for the agent economy.", "CO-FOUNDER & CTO  ·  EF F26", v_heedeo),
     ("voice", "FIG. 003 / MODELS", "swar & kriti", "the #1 nepali voice models.", "TTS + STT  ·  NAAMCHE LABS", v_voice),
     ("papers", "FIG. 004 / RESEARCH", "2 papers", "nepali tokenizers. ai pentesting agents.", "ARXIV 2026", v_papers),

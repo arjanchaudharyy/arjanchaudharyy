@@ -1,0 +1,3 @@
+fonttools==4.69.1
+pytest==9.2.0
+mypy==2.4.1
